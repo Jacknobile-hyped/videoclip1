@@ -1,23 +1,24 @@
 {
   "project_info": {
     "project_number": "77864414242",
+    "firebase_url": "https://clipia-86fb4-default-rtdb.europe-west1.firebasedatabase.app",
     "project_id": "clipia-86fb4",
     "storage_bucket": "clipia-86fb4.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:77864414242:android:dda9ec301f6209d153ae7b",
+        "mobilesdk_app_id": "1:77864414242:android:0e859df9d1f95b5d53ae7b",
         "android_client_info": {
-          "package_name": "com.clipia.online"
+          "package_name": "com.clipgenai.app"
         }
       },
       "oauth_client": [
         {
-          "client_id": "77864414242-l259ge8rvor494roto884cufqqqcrcmb.apps.googleusercontent.com",
+          "client_id": "77864414242-7qompr60m7ru4vmtueojo7sjaqlu6bjj.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "com.clipia.online",
+            "package_name": "com.clipgenai.app",
             "certificate_hash": "c1ce5b4aace92f194e793738f5c41da20c462849"
           }
         },
@@ -42,7 +43,7 @@
               "client_id": "77864414242-gc5k2nnhlob31tvpqtr4e8hhrefmffdr.apps.googleusercontent.com",
               "client_type": 2,
               "ios_info": {
-                "bundle_id": "com.clipia.pro"
+                "bundle_id": "com.clipgenai.app"
               }
             }
           ]

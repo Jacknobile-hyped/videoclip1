@@ -1,4 +1,4 @@
-package com.clipia.online
+package com.clipgenai.app
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 
