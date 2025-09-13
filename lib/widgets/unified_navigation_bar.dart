@@ -4,7 +4,7 @@ import 'dart:ui';
 import '../home_page.dart';
 import '../videoclipAI_page.dart';
 import '../settings_page.dart';
-import '../premium_page.dart';
+import '../premium_page_wrapper.dart';
 
 class UnifiedNavigationBar extends StatelessWidget {
   final int currentIndex;
@@ -126,7 +126,7 @@ class NavigationHandler {
         Navigator.pushNamedAndRemoveUntil(context, targetRoute, (route) => false);
         break;
       case 3:
-        targetRoute = PremiumPage.routeName;
+        targetRoute = PremiumPageWrapper.routeName;
         if (currentRoute == targetRoute) return;
         Navigator.pushNamedAndRemoveUntil(context, targetRoute, (route) => false);
         break;

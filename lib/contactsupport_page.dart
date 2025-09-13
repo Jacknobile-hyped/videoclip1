@@ -436,7 +436,7 @@ class _ContactSupportPageState extends State<ContactSupportPage> with TickerProv
                   return 'Please share your feedback';
                 }
                 if (value.length < 10) {
-                  return 'Provide more details (at least 10 characters)';
+                  return 'Psi crovide more details (at least 10 characters)';
                 }
                 return null;
               },

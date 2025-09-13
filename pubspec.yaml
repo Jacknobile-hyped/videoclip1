@@ -59,6 +59,9 @@ dependencies:
   geolocator: ^10.1.0
   geocoding: ^2.1.0
   
+  # Dependencies for in-app purchases (Apple Pay)
+  in_app_purchase: ^3.1.11
+  
   # Dependencies for calendar and date formatting
   table_calendar: ^3.0.9
   intl: ^0.19.0

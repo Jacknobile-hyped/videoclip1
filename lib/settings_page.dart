@@ -12,7 +12,7 @@ import 'contactsupport_page.dart';
 import 'auth_page.dart';
 import 'home_page.dart';
 import 'videoclipAI_page.dart';
-import 'premium_page.dart';
+import 'premium_page_wrapper.dart';
 import 'profile_page.dart';
 import 'change_password_page.dart';
 import 'widgets/unified_navigation_bar.dart';

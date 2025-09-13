@@ -12,7 +12,7 @@ import 'home_page.dart';
 import 'onboarding_page.dart';
 import 'videoclipAI_page.dart';
 import 'settings_page.dart';
-import 'premium_page.dart';
+import 'premium_page_wrapper.dart';
 import 'widgets/unified_navigation_bar.dart';
 
 void main() async {
@@ -114,7 +114,7 @@ class ClipGenApp extends StatelessWidget {
         HomePage.routeName: (context) => const MainNavigationWrapper(initialIndex: 0),
         SwiftiaVideoclipPage.routeName: (context) => const MainNavigationWrapper(initialIndex: 1),
         SettingsPage.routeName: (context) => const MainNavigationWrapper(initialIndex: 2),
-        PremiumPage.routeName: (context) => const MainNavigationWrapper(initialIndex: 3),
+        PremiumPageWrapper.routeName: (context) => const MainNavigationWrapper(initialIndex: 3),
       },
     );
   }
@@ -464,7 +464,7 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
       const HomePage(),
       const SwiftiaVideoclipPage(),
       const SettingsPage(),
-      const PremiumPage(),
+      const PremiumPageWrapper(),
     ];
   }
 

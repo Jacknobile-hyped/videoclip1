@@ -9,7 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'videoclipAI_page.dart';
 import 'settings_page.dart';
-import 'premium_page.dart';
+import 'premium_page_wrapper.dart';
 import 'auth_page.dart';
 import 'history_page.dart';
 import 'about_page.dart';

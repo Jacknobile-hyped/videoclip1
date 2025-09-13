@@ -1,12 +1,21 @@
 import 'package:flutter/material.dart';
 import 'dart:ui';
 import 'dart:math' as math;
+import 'dart:io';
+import 'dart:async';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_database/firebase_database.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'home_page.dart';
 import 'videoclipAI_page.dart';
 import 'settings_page.dart';
+import 'payment_success_page.dart';
 
 class PremiumPage extends StatefulWidget {
   const PremiumPage({super.key});
+
+  static const String routeName = '/premium-ios';
 
   @override
   State<PremiumPage> createState() => _PremiumPageState();
@@ -27,11 +36,33 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
   // Animation controllers
   late AnimationController _fadeController;
   late Animation<double> _fadeAnimation;
+  
+  // Apple Pay / In-App Purchase
+  final InAppPurchase _inAppPurchase = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
+  bool _storeAvailable = false;
+  bool _isQueryingProducts = false;
+  List<ProductDetails> _products = [];
+  
+  // Product IDs from prodottiIOS.md
+  static const Set<String> _kProductIds = {
+    'com.starter.sub',           // Starter monthly
+    'com.premium.sub',           // Premium monthly  
+    'com.enterprise.sub',        // Enterprise monthly
+    'com.starter.annual.sub',    // Starter annual
+    'com.premium.annual.sub',    // Premium annual
+  };
+  
+  // User subscription data
+  String? _currentPlanKey;
+  bool _isPremium = false;
 
   @override
   void initState() {
     super.initState();
     _initializeAnimations();
+    _loadUserSubscription();
+    _initIAP();
     
     // Scrolla la pagina verso il basso dopo che il widget è stato costruito
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -61,6 +92,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
     _pageController.dispose();
     _scrollController.dispose();
     _fadeController.dispose();
+    _purchaseSub?.cancel();
     super.dispose();
   }
 
@@ -72,6 +104,383 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
         duration: const Duration(milliseconds: 500),
         curve: Curves.easeInOut,
       );
+    }
+  }
+
+  Future<void> _loadUserSubscription() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user == null) return;
+
+      final subscriptionSnap = await FirebaseDatabase.instance
+          .ref()
+          .child('users/${user.uid}/subscription')
+          .get();
+
+      if (subscriptionSnap.exists && subscriptionSnap.value is Map) {
+        final subscriptionData = Map<String, dynamic>.from(subscriptionSnap.value as Map);
+        setState(() {
+          _currentPlanKey = subscriptionData['plan_key'];
+          _isPremium = subscriptionData['isPremium'] == true;
+        });
+        debugPrint('[PremiumPage] Current plan: $_currentPlanKey, isPremium: $_isPremium');
+      }
+    } catch (e) {
+      debugPrint('[PremiumPage] Error loading subscription: $e');
+    }
+  }
+
+  Future<void> _initIAP() async {
+    if (!Platform.isIOS) return;
+    
+    try {
+      final available = await _inAppPurchase.isAvailable();
+      setState(() {
+        _storeAvailable = available;
+      });
+      
+      if (!available) return;
+
+      // Ascolta gli aggiornamenti degli acquisti
+      _purchaseSub = _inAppPurchase.purchaseStream.listen(
+        _onPurchaseUpdated,
+        onError: (Object error) {
+          _showErrorSnackBar('Purchase error: $error');
+        },
+        onDone: () {},
+      );
+
+      await _queryProducts();
+    } catch (e) {
+      _showErrorSnackBar('Store not available: $e');
+    }
+  }
+
+  Future<void> _queryProducts() async {
+    if (_isQueryingProducts) return;
+    setState(() {
+      _isQueryingProducts = true;
+    });
+    
+    try {
+      final response = await _inAppPurchase.queryProductDetails(_kProductIds);
+      if (response.error != null) {
+        _showErrorSnackBar('Products error: ${response.error!.message}');
+      }
+      if (response.productDetails.isEmpty) {
+        if (response.notFoundIDs.isNotEmpty) {
+          _showErrorSnackBar('Products not found: ${response.notFoundIDs.join(', ')}');
+        }
+      }
+      setState(() {
+        _products = response.productDetails;
+      });
+    } catch (e) {
+      _showErrorSnackBar('Failed to fetch products: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isQueryingProducts = false;
+        });
+      }
+    }
+  }
+
+  ProductDetails? _productForSelectedPlan() {
+    final String id = _isAnnual
+        ? (_selectedPlan == 0
+            ? 'com.starter.annual.sub'
+            : _selectedPlan == 1
+                ? 'com.premium.annual.sub'
+                : '') // Enterprise annual non disponibile per Apple Pay
+        : (_selectedPlan == 0
+            ? 'com.starter.sub'
+            : _selectedPlan == 1
+                ? 'com.premium.sub'
+                : _selectedPlan == 2
+                    ? 'com.enterprise.sub'
+                    : '');
+    
+    if (id.isEmpty) return null;
+    
+    try {
+      return _products.firstWhere((p) => p.id == id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _isCurrentPlan() {
+    if (_currentPlanKey == null) return false;
+    
+    final selectedPlanKey = _isAnnual
+        ? (_selectedPlan == 0
+            ? 'starter_annual'
+            : _selectedPlan == 1
+                ? 'premium_annual'
+                : 'enterprise_annual')
+        : (_selectedPlan == 0
+            ? 'starter'
+            : _selectedPlan == 1
+                ? 'premium'
+                : 'enterprise');
+    
+    return _currentPlanKey == selectedPlanKey;
+  }
+
+  bool _isEnterpriseAnnual() {
+    return _isAnnual && _selectedPlan == 2;
+  }
+
+  Future<void> _startPurchaseForSelectedPlan() async {
+    if (!Platform.isIOS) {
+      _showErrorSnackBar('Available on iOS only.');
+      return;
+    }
+    if (!_storeAvailable) {
+      _showErrorSnackBar('App Store not available.');
+      return;
+    }
+    if (_isEnterpriseAnnual()) {
+      _showErrorSnackBar('Enterprise Annual plan requires contact us.');
+      return;
+    }
+    if (_products.isEmpty) {
+      await _queryProducts();
+      if (_products.isEmpty) {
+        _showErrorSnackBar('No products available.');
+        return;
+      }
+    }
+    
+    final product = _productForSelectedPlan();
+    if (product == null) {
+      _showErrorSnackBar('Product not available for the selected plan.');
+      return;
+    }
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final purchaseParam = PurchaseParam(productDetails: product);
+      final success = await _inAppPurchase.buyNonConsumable(purchaseParam: purchaseParam);
+      if (!success) {
+        _showErrorSnackBar('Purchase not started.');
+      }
+    } catch (e) {
+      _showErrorSnackBar('Purchase failed: $e');
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _onPurchaseUpdated(List<PurchaseDetails> purchases) async {
+    for (final purchase in purchases) {
+      switch (purchase.status) {
+        case PurchaseStatus.pending:
+          setState(() {
+            _isLoading = true;
+          });
+          break;
+        case PurchaseStatus.canceled:
+          _showErrorSnackBar('Purchase cancelled.');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+            });
+          }
+          if (purchase.pendingCompletePurchase) {
+            await _inAppPurchase.completePurchase(purchase);
+          }
+          break;
+        case PurchaseStatus.error:
+          _showErrorSnackBar('Error: ${purchase.error?.message ?? 'unknown'}');
+          if (mounted) {
+            setState(() {
+              _isLoading = false;
+            });
+          }
+          if (purchase.pendingCompletePurchase) {
+            await _inAppPurchase.completePurchase(purchase);
+          }
+          break;
+        case PurchaseStatus.purchased:
+        case PurchaseStatus.restored:
+          try {
+            final product = _products.firstWhere(
+              (p) => p.id == purchase.productID,
+              orElse: () => _productForSelectedPlan() ?? (throw Exception('Product not found')),
+            );
+            
+            final planKey = _isAnnual
+                ? (_selectedPlan == 0
+                    ? 'starter_annual'
+                    : _selectedPlan == 1
+                        ? 'premium_annual'
+                        : 'enterprise_annual')
+                : (_selectedPlan == 0
+                    ? 'starter'
+                    : _selectedPlan == 1
+                        ? 'premium'
+                        : 'enterprise');
+            
+            await _deliverPurchaseToUser(purchase, planKey, product);
+            
+            if (mounted) {
+              setState(() {
+                _isLoading = false;
+                _currentPlanKey = planKey;
+                _isPremium = true;
+              });
+              _showSuccessSnackBar('Purchase successful. Premium activated.');
+            }
+          } catch (e) {
+            _showErrorSnackBar('Failed to deliver purchase: $e');
+          } finally {
+            if (purchase.pendingCompletePurchase) {
+              await _inAppPurchase.completePurchase(purchase);
+            }
+          }
+          break;
+      }
+    }
+  }
+
+  Future<void> _deliverPurchaseToUser(
+    PurchaseDetails purchase,
+    String planKey,
+    ProductDetails product,
+  ) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+
+    // Determina crediti inclusi per piano
+    final creditsByPlan = <String, int>{
+      'starter': 150,
+      'premium': 600,
+      'enterprise': 5000,
+      'starter_annual': 1800,
+      'premium_annual': 7200,
+      'enterprise_annual': 60000,
+    };
+    final includedMinutes = creditsByPlan[planKey] ?? 0;
+
+    // Aggiorna subscription info
+    final subscriptionPath = FirebaseDatabase.instance.ref()
+        .child('users/${user.uid}/subscription');
+    
+    await subscriptionPath.set({
+      'subscription_id': purchase.purchaseID,
+      'status': 'active',
+      'current_period_end': DateTime.now().add(Duration(days: _isAnnual ? 365 : 30)).millisecondsSinceEpoch,
+      'cancel_at_period_end': false,
+      'plan_key': planKey,
+      'isPremium': true,
+      'platform': 'ios_iap',
+      'product_id': product.id,
+      'updated_at': ServerValue.timestamp,
+    });
+
+    // Aggiorna quota crediti
+    final quotaPath = FirebaseDatabase.instance.ref()
+        .child('users/${user.uid}/video_quota');
+
+    final availableSnap = await quotaPath.child('available_minutes').get();
+    final currentAvailable = (availableSnap.exists && availableSnap.value is int)
+        ? (availableSnap.value as int)
+        : 0;
+    await quotaPath.update({
+      'available_minutes': currentAvailable + includedMinutes,
+    });
+
+    // Naviga alla pagina di successo
+    if (mounted) {
+      final subscriptionData = {
+        'id': purchase.purchaseID,
+        'status': 'active',
+        'current_period_end': DateTime.now().add(Duration(days: _isAnnual ? 365 : 30)).millisecondsSinceEpoch,
+        'cancel_at_period_end': false,
+      };
+      
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PaymentSuccessPage(
+            subscriptionData: subscriptionData,
+            planKey: planKey,
+          ),
+        ),
+      );
+    }
+  }
+
+  void _showErrorSnackBar(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.error_outline, color: Colors.white, size: 20),
+              const SizedBox(width: 12),
+              Expanded(child: Text(message)),
+            ],
+          ),
+          backgroundColor: Colors.red[600],
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          margin: const EdgeInsets.all(16),
+        ),
+      );
+    }
+  }
+
+  void _showSuccessSnackBar(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
+              const SizedBox(width: 12),
+              Expanded(child: Text(message)),
+            ],
+          ),
+          backgroundColor: Colors.green[600],
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          margin: const EdgeInsets.all(16),
+        ),
+      );
+    }
+  }
+
+  Future<void> _contactUs() async {
+    const email = 'support@clipgen.com';
+    const subject = 'Enterprise Annual Plan Inquiry';
+    const body = 'Hello,\n\nI am interested in the Enterprise Annual plan. Please contact me with more information.\n\nThank you.';
+    
+    final Uri emailUri = Uri(
+      scheme: 'mailto',
+      path: email,
+      query: 'subject=${Uri.encodeComponent(subject)}&body=${Uri.encodeComponent(body)}',
+    );
+    
+    if (await canLaunchUrl(emailUri)) {
+      await launchUrl(emailUri);
+    } else {
+      _showErrorSnackBar('Could not open email client');
+    }
+  }
+
+  String? _getPriceForPlan(String productId) {
+    try {
+      final product = _products.firstWhere((p) => p.id == productId);
+      return product.price;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -258,7 +667,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
     final plans = _isAnnual ? [
       {
         'name': 'Starter',
-        'price': '€99/year',
+        'price': _getPriceForPlan('com.starter.annual.sub') ?? '€99/year',
         'features': [
           {
             'text': 'Minutes included: 1800',
@@ -289,7 +698,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
       },
       {
         'name': 'Premium',
-        'price': '€349/year',
+        'price': _getPriceForPlan('com.premium.annual.sub') ?? '€349/year',
         'features': [
           {
             'text': 'Minutes included: 7200',
@@ -325,7 +734,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
       },
       {
         'name': 'Enterprise',
-        'price': '€2249/year',
+        'price': 'Contact Us',
         'features': [
           {
             'text': 'Minutes included: 60000',
@@ -362,7 +771,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
     ] : [
       {
         'name': 'Starter',
-        'price': '€8,90/month',
+        'price': _getPriceForPlan('com.starter.sub') ?? '€8,90/month',
         'features': [
           {
             'text': 'Minutes included: 150',
@@ -393,7 +802,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
       },
       {
         'name': 'Premium',
-        'price': '€29,90/month',
+        'price': _getPriceForPlan('com.premium.sub') ?? '€29,90/month',
         'features': [
           {
             'text': 'Minutes included: 600',
@@ -429,7 +838,7 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
       },
       {
         'name': 'Enterprise',
-        'price': '€200/month',
+        'price': _getPriceForPlan('com.enterprise.sub') ?? '€200/month',
         'features': [
           {
             'text': 'Minutes included: 5000',
@@ -634,38 +1043,38 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
     final plans = _isAnnual ? [
       {
         'title': 'Starter',
-        'price': '€99',
+        'price': _getPriceForPlan('com.starter.annual.sub')?.replaceAll('/year', '') ?? '€99',
         'period': '/year',
         'gradient': [const Color(0xFF667eea), const Color(0xFF764ba2)],
       },
       {
         'title': 'Premium',
-        'price': '€349',
+        'price': _getPriceForPlan('com.premium.annual.sub')?.replaceAll('/year', '') ?? '€349',
         'period': '/year',
         'gradient': [const Color(0xFFFF6B6B), const Color(0xFFEE0979)],
       },
       {
         'title': 'Enterprise',
-        'price': '€2249',
-        'period': '/year',
+        'price': 'Contact Us',
+        'period': '',
         'gradient': [const Color(0xFF00C9FF), const Color(0xFF92FE9D)],
       },
     ] : [
       {
         'title': 'Starter',
-        'price': '€8,90',
+        'price': _getPriceForPlan('com.starter.sub')?.replaceAll('/month', '') ?? '€8,90',
         'period': '/month',
         'gradient': [const Color(0xFF667eea), const Color(0xFF764ba2)],
       },
       {
         'title': 'Premium',
-        'price': '€29,90',
+        'price': _getPriceForPlan('com.premium.sub')?.replaceAll('/month', '') ?? '€29,90',
         'period': '/month',
         'gradient': [const Color(0xFFFF6B6B), const Color(0xFFEE0979)],
       },
       {
         'title': 'Enterprise',
-        'price': '€200',
+        'price': _getPriceForPlan('com.enterprise.sub')?.replaceAll('/month', '') ?? '€200',
         'period': '/month',
         'gradient': [const Color(0xFF00C9FF), const Color(0xFF92FE9D)],
       },
@@ -779,9 +1188,17 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: ElevatedButton(
-                        onPressed: _isLoading ? null : () {
-                          // Placeholder per l'azione del pulsante
-                          print('Piano selezionato: ${selectedPlan['title']}');
+                        onPressed: _isLoading ? null : () async {
+                          if (_isCurrentPlan()) {
+                            // Se è il piano corrente, mostra un messaggio
+                            _showSuccessSnackBar('This is your current plan');
+                          } else if (_isEnterpriseAnnual()) {
+                            // Per Enterprise Annual, apri email
+                            await _contactUs();
+                          } else {
+                            // Altrimenti procedi con Apple Pay
+                            await _startPurchaseForSelectedPlan();
+                          }
                         },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.transparent,
@@ -801,8 +1218,12 @@ class _PremiumPageState extends State<PremiumPage> with TickerProviderStateMixin
                                 ),
                               )
                             : Text(
-                                'Select this plan',
-          style: TextStyle(
+                                _isCurrentPlan() 
+                                    ? 'Current Plan'
+                                    : _isEnterpriseAnnual()
+                                        ? 'Contact Us'
+                                        : 'Select this plan',
+                                style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white,

@@ -18,7 +18,7 @@ import 'dart:ui'; // Added for ImageFilter
 import 'dart:math' as math;
 import 'home_page.dart';
 import 'settings_page.dart';
-import 'premium_page.dart';
+import 'premium_page_wrapper.dart';
 import 'widgets/unified_navigation_bar.dart';
 
 // Enum for videoclip steps
